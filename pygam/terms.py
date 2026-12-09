@@ -357,7 +357,7 @@ class Term(Core):
 
         Parameters
         ----------
-        coefs : array-like containing the coefficients of a term
+        coef : array-like containing the coefficients of a term
 
         constraint_lam : float,
             penalty to impose on the constraint.
@@ -1523,7 +1523,7 @@ class TensorTerm(SplineTerm, MetaTermMixin):
 
         Parameters
         ----------
-        coefs : array-like containing the coefficients of a term
+        coef : array-like containing the coefficients of a term
 
         constraint_lam : float,
             penalty to impose on the constraint.
@@ -1560,7 +1560,7 @@ class TensorTerm(SplineTerm, MetaTermMixin):
         i : int,
             index of the marginal term for which to build a constraint matrix
 
-        coefs : array-like containing the coefficients of the tensor term
+        coef : array-like containing the coefficients of the tensor term
 
         constraint_lam : float,
             penalty to impose on the constraint.
