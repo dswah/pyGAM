@@ -1820,6 +1820,9 @@ class GAM(Core, MetaTermMixin):
         Performs a grid search over a space of parameters for a given
         objective.
 
+        If the model is already fitted, its current parameters are included
+        as an extra candidate and refitted on the supplied data and weights.
+
         Warnings
         --------
         ``gridsearch`` is lazy and will not remove useless combinations
@@ -2021,14 +2024,13 @@ class GAM(Core, MetaTermMixin):
         scores = []
         models = []
 
-        # check if our model has been fitted already and store it
+        # A previous fit may have used different rows, responses or weights.
+        # Keep its candidate separate from self, which keep_best can overwrite.
         if self._is_fitted:
-            models.append(self)
-            scores.append(self.statistics_[objective])
-
-            # our model is currently the best
-            best_model = models[-1]
-            best_score = scores[-1]
+            best_model = deepcopy(self).fit(X, y, weights=weights)
+            best_score = best_model.statistics_[objective]
+            models.append(best_model)
+            scores.append(best_score)
 
         # make progressbar optional
         if progress:
