@@ -1138,7 +1138,7 @@ class GAM(Core, MetaTermMixin):
         if weights is None:
             weights = np.ones_like(y).astype("float64")
 
-        null_mu = y.mean() * np.ones_like(y).astype("float64")
+        null_mu = np.full_like(y, np.average(y, weights=weights), dtype="float64")
 
         null_d = self.distribution.deviance(y=y, mu=null_mu, weights=weights)
         full_d = self.distribution.deviance(y=y, mu=mu, weights=weights)
