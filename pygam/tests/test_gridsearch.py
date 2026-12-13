@@ -37,6 +37,45 @@ def test_gridsearch_returns_extra_score_if_fitted(mcycle_X_y):
     assert len(scores) == n + 1
 
 
+def test_gridsearch_refits_previous_model_on_current_data(mcycle_X_y):
+    """The baseline and grid candidates must all be scored on the same rows."""
+    X, y = mcycle_X_y
+    gam = LinearGAM().fit(X[::2], y[::2])
+    gam.gridsearch(X, y, lam=[0.1, 1, 10], progress=False)
+
+    expected = LinearGAM().fit(X, y)
+    assert gam.statistics_["n_samples"] == len(y)
+    np.testing.assert_allclose(gam.predict(X), expected.predict(X))
+
+
+@pytest.mark.parametrize("keep_best", [True, False])
+def test_gridsearch_scores_match_weighted_fits(mcycle_X_y, keep_best):
+    """Changing weights must also rescore the pre-fitted candidate."""
+    X, y = mcycle_X_y
+    weights = np.where(X[:, 0] > 20, 2, 1)
+    gam = LinearGAM(lam=0.6).fit(X, y)
+    initial = gam.predict(X)
+    grid = [0.1, 1, 10]
+    scores = gam.gridsearch(
+        X,
+        y,
+        weights=weights,
+        lam=grid,
+        keep_best=keep_best,
+        return_scores=True,
+        progress=False,
+    )
+
+    fits = [LinearGAM(lam=lam).fit(X, y, weights=weights) for lam in [0.6, *grid]]
+    for (model, score), fit in zip(scores.items(), fits, strict=True):
+        assert score == pytest.approx(fit.statistics_["GCV"])
+        np.testing.assert_allclose(model.predict(X), fit.predict(X))
+    best = min(fits, key=lambda fit: fit.statistics_["GCV"])
+    np.testing.assert_allclose(
+        gam.predict(X), best.predict(X) if keep_best else initial
+    )
+
+
 def test_gridsearch_keep_best(mcycle_X_y):
     """
     check that gridsearch returns worse model if keep_best=False
