@@ -583,6 +583,19 @@ class TestRegressions:
         X, y = mcycle_X_y
         assert mcycle_gam.score(X, y) <= 1
 
+    def test_weighted_explained_deviance(self):
+        """Integer weights should give the same score as repeating observations."""
+        X = np.arange(4)[:, None]
+        y = np.array([0.0, 1.0, 0.0, 10.0])
+        weights = np.array([10, 10, 10, 1])
+        gam = LinearGAM(l(0)).fit(X, y, weights=weights)
+
+        expected = gam.score(np.repeat(X, weights, axis=0), np.repeat(y, weights))
+        assert gam.score(X, y, weights=weights) == pytest.approx(expected)
+        assert gam.statistics_["pseudo_r2"]["explained_deviance"] == pytest.approx(
+            expected
+        )
+
     def test_scale_estimation(self):
         """
         regression test
