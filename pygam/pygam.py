@@ -3459,7 +3459,7 @@ class ExpectileGAM(GAM):
             * asym**0.5
         )
 
-    def _get_quantile_ratio(self, X, y):
+    def _get_quantile_ratio(self, X, y, weights=None):
         """Find the empirical quantile of the model.
 
         Parameters
@@ -3471,13 +3471,17 @@ class ExpectileGAM(GAM):
             Target values (integers in classification, real numbers in
             regression)
             For classification, labels must correspond to classes.
+        weights : array-like of shape (n_samples, ) or None, default: None
+            Sample weights used to compute the fraction below the fitted curve.
 
         Returns
         -------
         ratio : float on [0, 1]
         """
         y_pred = self.predict(X)
-        return (y_pred > y).mean()
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float).ravel()
+        return np.average(y_pred > np.ravel(y), weights=weights)
 
     def fit_quantile(self, X, y, quantile, max_iter=20, tol=0.01, weights=None):
         """Fit ExpectileGAM to a desired quantile via binary search.
@@ -3498,8 +3502,8 @@ class ExpectileGAM(GAM):
         tol : float > 0, default: 0.01
             maximum distance between desired quantile and fitted quantile
         weights : array-like shape (n_samples, ) or None, default: None
-            containing sample weights
-            if None, defaults to array of ones
+            Sample weights used for both fitting and estimating the empirical
+            quantile. If None, each sample has equal weight.
 
         Returns
         -------
@@ -3528,7 +3532,7 @@ class ExpectileGAM(GAM):
         min_ = 0.0
         n_iter = 0
         while n_iter < max_iter:
-            ratio = self._get_quantile_ratio(X, y)
+            ratio = self._get_quantile_ratio(X, y, weights=weights)
 
             if _within_tol(ratio, quantile, tol):
                 break
