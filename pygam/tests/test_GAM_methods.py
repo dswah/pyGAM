@@ -454,6 +454,20 @@ def test_fit_quantile_is_close_enough(head_circumference_X_y):
     assert gam == gam2
 
 
+def test_fit_quantile_matches_repeated_rows(mcycle_X_y):
+    """Integer sample weights should give the same quantile as repeated rows."""
+    X, y = mcycle_X_y
+    weights = np.where(y < 0, 3, 1)
+    weighted = ExpectileGAM().fit_quantile(X, y, quantile=0.5, weights=weights)
+    repeated = ExpectileGAM().fit_quantile(
+        np.repeat(X, weights, axis=0), np.repeat(np.asarray(y), weights), quantile=0.5
+    )
+
+    predictions = weighted.predict(X)
+    assert abs(np.average(predictions > y, weights=weights) - 0.5) <= 0.01
+    np.testing.assert_allclose(predictions, repeated.predict(X), atol=1e-5)
+
+
 def test_fit_quantile_NOT_close_enough(head_circumference_X_y):
     """see that we DO NOT get close to the desired quantile"""
     X, y = head_circumference_X_y
