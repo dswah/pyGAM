@@ -1,4 +1,3 @@
-
 import pytest
 
 sklearn = pytest.importorskip("sklearn")
@@ -6,13 +5,13 @@ sklearn = pytest.importorskip("sklearn")
 from sklearn.utils import get_tags
 
 from pygam import (
+    GAM,
     ExpectileGAM,
     GammaGAM,
     InvGaussGAM,
     LinearGAM,
     LogisticGAM,
     PoissonGAM,
-    GAM,
 )
 
 

@@ -1,7 +1,9 @@
 """pyGAM Model Clases"""
+
 try:
     from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 except ImportError:
+
     class BaseEstimator:
         pass
 
@@ -10,6 +12,8 @@ except ImportError:
 
     class RegressorMixin:
         pass
+
+
 import warnings
 from collections import OrderedDict, defaultdict
 from copy import deepcopy
