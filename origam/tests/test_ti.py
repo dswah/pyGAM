@@ -112,3 +112,32 @@ def test_ti_rejects_constraints():
     X, y, *_ = _fixture(200)
     with pytest.raises(NotImplementedError):
         LinearGAM(s(0) + s(1) + ti(0, 1, constraints="monotonic_inc")).fit(X, y)
+
+
+def test_range_q_does_not_depend_on_which_lambda_ran_first():
+    """ADR-010: the gridsearch compiles once and _range_Q_ stays cached
+    from whichever candidate ran first, while a plain refit recomputes
+    it at every fit's lam. "lam does not change the projection" is only
+    mathematical: within a degenerate eigenvalue cluster the basis is
+    arbitrary, and LAPACK returns a different one for lam*S than for S -
+    on this penalty, lam 3.6838600274321243 vs 1000 flipped the basis by
+    1.37 (the scenario-96 default of the differential oracle). The
+    matrix is therefore normalized before eigh, and the cached Q must
+    be identical across lam."""
+    X, _, _, _, _ = _fixture(400)
+    t = ti(0, 1, n_splines=[5, 8])
+    t.compile(X)
+    for m in t._terms:
+        m.lam = [1000.0]
+    t._range_Q_ = None
+    t._compute_range_q()
+    Q_last = [Q.toarray() for Q in t._range_Q_]
+    for lam in (3.6838600274321243, 0.1, 10.0):
+        for m in t._terms:
+            m.lam = [lam]
+        t._range_Q_ = None
+        t._compute_range_q()
+        for Q_first, Q_ref in zip(t._range_Q_, Q_last):
+            Q_first = Q_first.toarray()
+            assert Q_first.shape == Q_ref.shape
+            assert np.abs(Q_first - Q_ref).max() < 1e-10, lam

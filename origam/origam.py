@@ -339,6 +339,8 @@ def _fit_gridsearch_candidate(
         if base.verbose:
             warnings.warn(msg)
         return None
+    if gam._score_only:  # 40 MB per candidate: the parent has its own
+        del gam._final_state["design"]
     return gam, gam.statistics_[objective]
 
 
@@ -634,13 +636,15 @@ class GAM(Core, MetaTermMixin):
                 callbacks[i] = CALLBACKS[c]()
         self.callbacks = [validate_callback(c) for c in callbacks]
 
-    def _validate_data_dep_params(self, X):
+    def _validate_data_dep_params(self, X, compile=True):
         """Method to validate and prepare data-dependent parameters.
 
         Parameters
         ----------
         X : array-like
             containing the input dataset
+        compile : bool
+            False when the terms were already compiled on this X
 
         Returns
         -------
@@ -679,7 +683,8 @@ class GAM(Core, MetaTermMixin):
         for k in remove:
             delattr(self, k)
 
-        self.terms.compile(X)
+        if compile:
+            self.terms.compile(X)
 
     def loglikelihood(self, X, y, weights=None):
         """
@@ -1565,7 +1570,7 @@ class GAM(Core, MetaTermMixin):
             wz = np.zeros(n)
             wz[mask] = w2[mask] * z
             if N is None or not np.array_equal(w2, w2_old):
-                N, rhs = design.gram(w2, wz)
+                N, rhs = design.gram_cached(w2, wz)
             else:  # constant working weights (Gaussian, identity link)
                 rhs = design.rmatvec(wz)
 
@@ -1601,40 +1606,96 @@ class GAM(Core, MetaTermMixin):
             if diff < self.tol:
                 break
 
-        # statistics: through a triangular factor of the weighted design, once,
-        # from the last iteration's state (F1 - see sparse_core module notes
-        # for why the covariance does not come from the explicit normal matrix)
-        R = design.r_factor(w2, N)
-        if R is None:
-            # a single block when the basis is stored: repeated block QRs
-            # crash inside macOS Accelerate (see _legacy_stats)
-            R = np.empty((0, m))
-            for block in design.dense_blocks(np.sqrt(w2), rows=n):
-                R = np.linalg.qr(np.vstack([R, block]), mode="r")
-        edof_per_coef, cov_base, confound_bases = self._stats_from_R(
-            R, int(mask.sum()), m, E
-        )
-
-        # ExpectileGAM also passes the REML gate, but its working weights are
-        # asymmetric: only the sample-weight product may be reused
-        same = np.allclose(w2, weights, rtol=1e-12, atol=0.0)
-
-        # estimate statistics even if not converged
-        self._estimate_model_statistics(
-            Y,
-            design,
-            cov_base=cov_base,
-            weights=weights,
-            edof_per_coef=edof_per_coef,
-            confound_bases=confound_bases,
-            offset=offset,
-            gram=N if same else None,
-        )
+        self._final_state = {
+            "design": design,
+            "y": Y,
+            "weights": weights,
+            "offset": offset,
+            "w2": w2,
+            "gram": N,
+            "E": E,
+            "mask": mask,
+        }
+        if self._score_only:
+            self._estimate_score()
+        else:
+            self._estimate_statistics()
         if diff < self.tol:
             return
 
         warnings.warn("did not converge")
         return
+
+    # set by gridsearch on its candidates: compute only what ranks them.
+    # Models that post-process the statistics after fit() opt out
+    _score_only = None
+    _score_only_supported = True
+
+    def _final_r(self):
+        """R with R'R = X'W^2X at the last iteration, as accurate as a QR.
+
+        The covariance does not come from the explicit normal matrix (F1 -
+        see sparse_core module notes and Design.r_factor).
+        """
+        st = self._final_state
+        design, w2 = st["design"], st["w2"]
+        R = design.r_factor_cached(w2, st["gram"])
+        if R is None:
+            # a single block when the basis is stored: repeated block QRs
+            # crash inside macOS Accelerate (see _legacy_stats)
+            R = np.empty((0, design.m))
+            for block in design.dense_blocks(np.sqrt(w2), rows=design.n):
+                R = np.linalg.qr(np.vstack([R, block]), mode="r")
+        return R
+
+    def _estimate_score(self):
+        """What a gridsearch objective needs: edof, scale, GCV/UBRE, AIC/AICc."""
+        st = self._final_state
+        R = self._final_r()
+        m = R.shape[1]
+        U = np.linalg.svd(np.vstack([R, st["E"]]), full_matrices=False)[0]
+        n_effective = min(m, int(st["mask"].sum()))
+        self.statistics_["edof"] = float((U[:n_effective] ** 2).sum())
+        y, weights = st["y"], st["weights"]
+        mu = self.link.mu(
+            st["design"].dot(self.coef_) + st["offset"], self.distribution
+        )
+        if not self.distribution._known_scale:
+            self.distribution.scale = (
+                self.distribution.phi(
+                    y=y, mu=mu, edof=self.statistics_["edof"], weights=weights
+                )
+                ** 0.5
+            )
+        self.statistics_["scale"] = self.distribution.scale
+        self.statistics_["GCV"], self.statistics_["UBRE"] = self._estimate_GCV_UBRE(
+            y=y, weights=weights, gamma=self.gamma, mu=mu
+        )
+        if self._score_only in ("AIC", "AICc"):
+            self.statistics_["AIC"] = self._estimate_AIC(y=y, mu=mu, weights=weights)
+            self.statistics_["AICc"] = self._estimate_AICc(y=y, mu=mu, weights=weights)
+
+    def _estimate_statistics(self):
+        """Full statistics from the state left by the last PIRLS iteration."""
+        st = self._final_state
+        R = self._final_r()
+        edof_per_coef, cov_base, confound_bases = self._stats_from_R(
+            R, int(st["mask"].sum()), R.shape[1], st["E"]
+        )
+        # ExpectileGAM also passes the REML gate, but its working weights are
+        # asymmetric: only the sample-weight product may be reused
+        same = np.allclose(st["w2"], st["weights"], rtol=1e-12, atol=0.0)
+        self._estimate_model_statistics(
+            st["y"],
+            st["design"],
+            cov_base=cov_base,
+            weights=st["weights"],
+            edof_per_coef=edof_per_coef,
+            confound_bases=confound_bases,
+            offset=st["offset"],
+            gram=st["gram"] if same else None,
+        )
+        del self._final_state
 
     def select_terms(self, X, y, n_budgets=20):
         """Term selection via the non-negative garrote (Marra & Wood
@@ -1888,8 +1949,9 @@ class GAM(Core, MetaTermMixin):
         else:
             weights = np.ones_like(y).astype("float64")
 
-        # validate data-dependent parameters
-        self._validate_data_dep_params(X)
+        # validate data-dependent parameters; a shared design comes with the
+        # compiled terms it was built from
+        self._validate_data_dep_params(X, compile=_modelmat is None)
 
         # set up logging
         if not hasattr(self, "logs_"):
@@ -3484,11 +3546,14 @@ class GAM(Core, MetaTermMixin):
         # every candidate (#90, #107). A throwaway probe is compiled on
         # THIS X so the shared matrix matches per-candidate compilation
         # without mutating self's own compiled state
-        shared_modelmat = None
+        shared_modelmat, base = None, self
         if not _grid_touches_model_matrix(param_grids):
             probe = deepcopy(self)
             probe._validate_data_dep_params(X)
-            shared_modelmat = probe._design(X)
+            shared_modelmat, base = probe._design(X), probe
+            # return_scores=True hands every fitted model to the caller
+            if self._score_only_supported and not return_scores:
+                probe._score_only = objective
 
         # candidate fitting: sequential (streaming, memory flat in grid
         # size) or dispatched to joblib workers (#406, #124)
@@ -3500,23 +3565,25 @@ class GAM(Core, MetaTermMixin):
                     "gridsearch(n_jobs != 1) requires joblib; "
                     "install it with: pip install origam[perf]"
                 ) from error
-            # parallel candidates cannot chain warm starts (no execution
-            # order): they seed from self's coefficients when available
+            # no execution order, so no chain of warm starts: every candidate
+            # starts from the same coefficients, those of the first one
             warm_coef = self.coef_ if warm_start and self._is_fitted else None
 
             def fitted():
-                return Parallel(n_jobs=n_jobs, return_as="generator")(
-                    delayed(_fit_gridsearch_candidate)(
-                        self,
-                        X,
-                        y,
-                        weights,
-                        param_grid,
-                        shared_modelmat,
-                        warm_coef,
-                        objective,
+                shared = (base, X, y, weights)
+                todo, coef = param_grid_list, warm_coef
+                if warm_start and coef is None:
+                    first = _fit_gridsearch_candidate(
+                        *shared, todo[0], shared_modelmat, None, objective
                     )
-                    for param_grid in param_grid_list
+                    yield first
+                    todo = todo[1:]
+                    coef = first[0].coef_ if first is not None else None
+                yield from Parallel(n_jobs=n_jobs, return_as="generator")(
+                    delayed(_fit_gridsearch_candidate)(
+                        *shared, param_grid, shared_modelmat, coef, objective
+                    )
+                    for param_grid in todo
                 )
 
         else:
@@ -3525,7 +3592,7 @@ class GAM(Core, MetaTermMixin):
                 for param_grid in param_grid_list:
                     try:
                         # define new model
-                        gam = deepcopy(self)
+                        gam = deepcopy(base)
                         gam.set_params(**param_grid)
 
                         # warm start with parameters from the best build
@@ -3572,6 +3639,11 @@ class GAM(Core, MetaTermMixin):
             if self.verbose:
                 warnings.warn(msg)
             return self
+
+        if best_model is not self and best_model._score_only:
+            del best_model._score_only
+            best_model._final_state["design"] = shared_modelmat
+            best_model._estimate_statistics()
 
         # copy over the best
         # skipping when self is already the best is behavior-neutral (the
@@ -4496,6 +4568,7 @@ class TGAM(DistributionParamMixin, GAM):
     """
 
     _dist_param = "df"
+    _score_only_supported = False
 
     def __init__(
         self,
@@ -5309,6 +5382,8 @@ class ZeroInflatedPoissonGAM(PoissonGAM):
 
         By default a univariate spline term will be allocated for each feature.
     """
+
+    _score_only_supported = False
 
     def __init__(
         self,

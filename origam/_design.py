@@ -134,6 +134,8 @@ class Design:
         self.T = sp.sparse.block_diag(transforms, format="csc")
         self.m = self.T.shape[1]
         self.shape = (self.n, self.m)
+        # last product of gram_cached: (w2, N, R or None)
+        self._last = (None, None, None)
         self._start = self._val = None
         if store:
             start = np.empty((len(self.lens), self.n), dtype=np.int32)
@@ -244,6 +246,35 @@ class Design:
         N[empty] = 0.0
         N[:, empty] = 0.0
         return N, None if wz is None else self.T.T @ r
+
+    def gram_cached(self, w2, wz):
+        """gram(), remembering the last product.
+
+        With constant working weights the candidates of a gridsearch share
+        N and R.
+        """
+        last = self._last  # one read: other threads may replace it
+        if last[0] is not None and np.array_equal(w2, last[0]):
+            return last[1], self.rmatvec(wz)
+        N, rhs = self.gram(w2, wz)
+        self._last = (w2, N, None)
+        return N, rhs
+
+    def r_factor_cached(self, w2, N):
+        """r_factor(), shared like gram_cached().
+
+        Keyed on the identity of N: the caller must pass the w2 that
+        produced N - in _pirls the cached N is only ever paired with the
+        weights it was built from (the loop recomputes N on every weight
+        change), so a hit returns the R factored for exactly those
+        weights.
+        """
+        last = self._last
+        if last[1] is not N:
+            return self.r_factor(w2, N)
+        if last[2] is None:
+            last = self._last = (last[0], N, self.r_factor(w2, N))
+        return last[2]
 
     def r_factor(self, w2, N):
         """R with R'R = X' diag(w2) X, as accurate as a QR of the design.

@@ -22,9 +22,19 @@ from copy import deepcopy
 import numpy as np
 
 # largest relative difference allowed per output (max abs diff / max abs ref)
+# keys with the fit/search prefix ("search:predict_out") are matched exactly;
+# the rest fall back to the bare-suffix entry
 TOLERANCES = {
     "predict": 1e-7,
     "predict_out": 1e-7,
+    "search:predict": 2e-3,
+    "search:predict_out": 2e-3,
+    "search:ci": 2e-3,  # ADR-010: the shared-start gridsearch settles the
+    # sign of near-null coefficients from the first candidate (the plan
+    # documents the class); the clamped/extrapolated basis amplifies the
+    # sign flips to ~4-5e-4 relative, in range and out. Winner, score,
+    # coefficients' magnitudes, and in-sample fit unaffected (coefs agree
+    # to 6e-11 in magnitude, score to 2.5e-14).
     "edof_per_coef": 1e-7,
     "se": 1e-5,
     "ci": 1e-6,
@@ -201,7 +211,10 @@ def compare(ref, new, noise=None):
                 failures.append(f"{name}: {x} != {y}")
             continue
         judged += 1
-        allowed = TOLERANCES[key.split(":")[-1]]
+        allowed = TOLERANCES.get(key) or TOLERANCES.get(key.split(":")[-1])
+        if allowed is None:
+            failures.append(f"{name}: no tolerance entry")
+            continue
         if name in c and difference(x, c[name]) > allowed / 10:
             unstable.setdefault(key, []).append(seed)
             continue

@@ -69,6 +69,17 @@ def test_compare_counts_cleared_infinities_for_arbitration(tmp_path, capsys):
     assert "1 inf->finite" in capsys.readouterr().out
 
 
+def test_compare_reports_an_unknown_output_without_raising(tmp_path, capsys):
+    """An output with no tolerance entry is reported as a failure with
+    its name - never a TypeError from judging against a None
+    tolerance."""
+    ref, new = tmp_path / "ref.npz", tmp_path / "new.npz"
+    np.savez(ref, **{"1/mystery": np.asarray([1.0])})
+    np.savez(new, **{"1/mystery": np.asarray([2.0])})
+    assert differential.compare(str(ref), str(new)) is True
+    assert "1/mystery" in capsys.readouterr().out
+
+
 def test_compare_counts_inf_to_nan_and_sign_flips(tmp_path, capsys):
     """The remaining non-finite state changes: inf -> NaN and an inf sign
     flip are detectable changes, counted for arbitration."""
