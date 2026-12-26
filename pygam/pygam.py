@@ -2951,7 +2951,7 @@ class PoissonGAM(GAM):
         )
 
         if exposure is not None:
-            exposure = np.array(exposure).astype("f")
+            exposure = np.asarray(exposure, dtype="f").ravel()
         else:
             exposure = np.ones(X.shape[0]).astype("f")
         check_lengths(X, exposure)

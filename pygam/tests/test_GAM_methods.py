@@ -46,6 +46,13 @@ def test_PoissonGAM_exposure(coal_X_y):
     gam = PoissonGAM().fit(X, y, exposure=np.ones_like(y))
     assert (gam.predict(X, exposure=np.ones_like(y) * 2) == 2 * gam.predict(X)).all()
 
+    exposure = np.array([[1.0], [2.0], [3.0]])
+    predictions = gam.predict(X[:3], exposure=exposure)
+    np.testing.assert_allclose(predictions, gam.predict(X[:3]) * exposure[:, 0])
+
+    with pytest.raises(ValueError, match="Inconsistent data lengths"):
+        gam.predict(X[:3], exposure=np.ones((3, 2)))
+
 
 def test_PoissonGAM_loglike(coal_X_y):
     """
