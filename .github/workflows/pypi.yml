@@ -74,7 +74,8 @@ jobs:
         run: |
           # --no-index: the wheel must come from wheelhouse, never from PyPI
           # (a same-version wheel already published would silently win)
-          uv pip install --system --only-binary --no-index --find-links wheelhouse origam
+          # --no-deps: NumPy and SciPy are not in wheelhouse
+          uv pip install --system --only-binary origam --no-deps --no-index --find-links wheelhouse origam
           # the dev extras come from PyPI; the installed wheel stays (uv does
           # not upgrade a satisfied requirement), and the assert is the belt
           uv pip install --system "origam[dev]"
