@@ -1202,6 +1202,8 @@ class SplineTerm(Term):
         # hepatitis tensor fixture); they keep the legacy raw basis.
         if self._sum_to_zero_eligible():
             self._sum_to_zero_Z_ = self._build_sum_to_zero_Z(X, verbose)
+        elif getattr(self, "_sum_to_zero_Z_", None) is not None:
+            del self._sum_to_zero_Z_  # left by an earlier, eligible compile
         return self
 
     def _build_sum_to_zero_Z(self, X, verbose=False):

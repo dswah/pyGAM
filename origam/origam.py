@@ -330,6 +330,7 @@ _MODEL_MAT_PARAMS = frozenset(
         "spline_order",
         "basis",
         "edge_knots_",
+        "constraints",
     }
 )
 
