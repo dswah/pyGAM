@@ -10,15 +10,14 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
-
 jobs:
   track:
     name: measure and open the tracking PR
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -27,9 +26,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
-      - run: uv pip install --system -e .
-      - run: uv pip install --system "pygam==0.12.0"
-      - name: measure and update the tracking
+      # locked resolution: the code the measurement imports is the code the
+      # reviewed lock diff carries, not a fresh PyPI resolution per run
+      - run: uv sync --frozen --group benchmarks
+      - name: merge main into the bot branch
         run: |
           git config user.name "origam-bench-bot"
           git config user.email "origam-bench-bot@users.noreply.github.com"
@@ -39,17 +39,30 @@ jobs:
           else
             git switch -c bot/benchmarks
           fi
-          OPENBLAS_NUM_THREADS=1 uv run --no-sync python benchmarks/compare_pygam.py
+      # no token in the environment: the measurement imports PyPI-resolved
+      # code (pygam), which must never see the write-scoped credentials
+      - name: measure
+        run: OPENBLAS_NUM_THREADS=1 uv run --no-sync python benchmarks/compare_pygam.py
+      - name: commit and push the tracking
+        id: track
+        run: |
           git add docs/benchmarks.csv README.md
           if git diff --cached --quiet; then
             echo "no measurement change to publish"
           else
             git commit -m "bench: the pyGAM gap at ${GITHUB_SHA::7}"
             git push -u origin bot/benchmarks
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: open the tracking PR
+        if: steps.track.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh pr view bot/benchmarks --json url > /dev/null 2>&1; then
+            echo "tracking PR already open - updated by the push"
+          else
             gh pr create --head bot/benchmarks \
               --title "bench: the pyGAM gap at ${GITHUB_SHA::7}" \
               --body "Automated tracking: docs/benchmarks.csv gained one row per scenario and operation, and the README block shows the last merges. Ratios are measured on the ubuntu runners - comparable between merges, not with the macOS table."
           fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_SHA: ${{ github.sha }}

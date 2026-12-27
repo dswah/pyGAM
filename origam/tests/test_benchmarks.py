@@ -107,6 +107,9 @@ def test_bench_pygam_mirrors_the_origam_scenarios():
 
     assert bench_pygam.OPS is bench.OPS
     assert list(bench_pygam.SCENARIOS) == list(bench.SCENARIOS)
+    from compare_pygam import OPS as tracking_ops
+
+    assert tracking_ops == tuple(bench.OPS)  # the README columns follow bench
     for name, cfg in bench.SCENARIOS.items():
         mine = bench_pygam.SCENARIOS[name]
         assert mine["n"] == cfg["n"]
