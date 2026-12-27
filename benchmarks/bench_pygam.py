@@ -74,7 +74,9 @@ def _measure(op, repeats, kind, **kwargs):
         if op == "fit":
             make_model(kind).fit(kwargs["X"], kwargs["y"])
         elif op == "gridsearch":
-            make_model(kind).gridsearch(kwargs["X"], kwargs["y"], lam=kwargs["lam"])
+            make_model(kind).gridsearch(
+                kwargs["X"], kwargs["y"], lam=kwargs["lam"], progress=False
+            )
         elif op == "predict":
             kwargs["gam"].predict(kwargs["X"])
         elif op == "confidence_intervals":
@@ -93,7 +95,7 @@ def _measure(op, repeats, kind, **kwargs):
     return {"time_s": best, "peak_mem_mb": peak / 1e6}
 
 
-def run(quick=False, repeats=None, only=None):
+def run(quick=False, repeats=None):
     """bench.run verbatim, over the pygam models."""
     if quick:
         scenarios = {
@@ -102,7 +104,7 @@ def run(quick=False, repeats=None, only=None):
         repeats = 1
         lam_grid = bench.LAM_GRID_QUICK
     else:
-        scenarios = {name: SCENARIOS[name] for name in only or SCENARIOS}
+        scenarios = dict(SCENARIOS)
         repeats = repeats or 3
         lam_grid = bench.LAM_GRID
 

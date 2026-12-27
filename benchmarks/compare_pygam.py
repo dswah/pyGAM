@@ -101,7 +101,7 @@ def readme_block(merges):
     return "\n".join(lines)
 
 
-def merges_from_csv(path, last=5):
+def merges_from_csv(path):
     """The last merges as (label, {op: mean ratio}) read off the CSV."""
     groups = {}
     with open(path, newline="") as fh:
@@ -116,7 +116,7 @@ def merges_from_csv(path, last=5):
         )
         for label, ops in groups.items()
     ]
-    return merges[-last:]
+    return merges[-5:]
 
 
 def main():
