@@ -5,7 +5,15 @@ import pickle
 import numpy as np
 import pytest
 
-from origam import LinearGAM, LogisticGAM, PoissonGAM, s
+from origam import (
+    TGAM,
+    ExpectileGAM,
+    LinearGAM,
+    LogisticGAM,
+    PoissonGAM,
+    ZeroInflatedPoissonGAM,
+    s,
+)
 from origam._design import Design
 from origam.origam import GAM, _fit_gridsearch_candidate
 
@@ -103,3 +111,50 @@ def test_workers_do_not_send_the_design_back():
         probe, X, y, None, {"lam": 1.0}, design, None, "GCV"
     )
     assert len(pickle.dumps(result)) < 0.5 * len(pickle.dumps(design))
+
+
+def outer_loops():
+    rng, X, eta = data()
+    n = len(eta)
+    normal, expectile = LinearGAM(s(0) + s(1)), ExpectileGAM(s(0) + s(1))
+    y = eta + rng.normal(0, 0.1, n)
+    counts = rng.poisson(np.exp(eta)) * (rng.uniform(size=n) > 0.3)
+    return {
+        "fit_fs": lambda: normal.fit_fs(X, y),
+        "TGAM": lambda: TGAM(s(0) + s(1)).fit(X, eta + rng.standard_t(4, n)),
+        "ZIP": lambda: ZeroInflatedPoissonGAM(s(0) + s(1)).fit(X, counts),
+        "quantile": lambda: expectile.fit(X, y).fit_quantile(X, y, 0.9, tol=0.004),
+    }
+
+
+@pytest.mark.parametrize("name", ["fit_fs", "TGAM", "ZIP", "quantile"])
+def test_outer_loops_build_one_design_and_one_set_of_statistics(name, count):
+    gam = outer_loops()[name]()
+    first_fit = name == "quantile"  # an ordinary fit comes before the search
+    assert count["_design"] == 1 + first_fit
+    assert count["_estimate_p_values"] == 1 + first_fit
+    assert len(gam.statistics_) == 17
+    assert gam._score_only is None
+
+
+def test_a_failing_refit_leaves_a_normal_model(monkeypatch):
+    """An error inside the loop must not leave the score-only mode on."""
+    rng, X, y = data()
+    gam = LinearGAM(s(0) + s(1))
+    monkeypatch.setattr(
+        GAM, "_P", lambda self: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        gam.fit_fs(X, y)
+    monkeypatch.undo()
+    assert "p_values" in gam.fit(X, y).statistics_
+
+
+def test_robust_scale_is_estimated_once_per_pass():
+    """The scale of TGAM is one step of an iteration: estimating it twice on
+    the last pass moved it by 4e-5."""
+    rng, X, eta = data()
+    y = eta + 0.1 * np.random.default_rng(1).standard_t(4, len(eta))
+    gam = TGAM(s(0) + s(1)).fit(X, y)
+    # value of baf65a4, before the statistics were postponed to the last pass
+    assert gam.distribution.scale == pytest.approx(0.096757251135325, rel=1e-9)
