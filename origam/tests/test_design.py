@@ -283,3 +283,38 @@ def test_row_vectors_must_match_n(store):
         list(design.dense_blocks(np.ones(design.n + 1)))
     with pytest.raises(ValueError, match="x"):
         design.rmatvec(np.ones(design.n + 1))
+
+
+def test_n_threads_ignores_unparseable_values(monkeypatch):
+    """isdigit() accepts unicode digits int() rejects (superscripts): an
+    env value like "2³" must fall back to 1, not crash the fit."""
+    monkeypatch.delenv("ORIGAM_NUM_THREADS", raising=False)
+    for value, expected in [
+        ("2³", 1),
+        ("²", 1),
+        (" 4", 1),
+        ("-5", 1),
+        ("0", 1),
+        ("٣", 1),
+        ("3", 3),
+    ]:
+        monkeypatch.setenv("ORIGAM_NUM_THREADS", value)
+        assert _design.n_threads() == expected, value
+
+
+def test_thread_spawn_is_capped(monkeypatch):
+    """A hostile thread count must not multiply the pool beyond 64:
+    gram's group count grows as M shrinks (ACCUMULATORS // 8M²)."""
+    seen = []
+    real = _design.ThreadPoolExecutor
+    monkeypatch.setattr(
+        _design, "ThreadPoolExecutor", lambda w: seen.append(w) or real(w)
+    )
+    monkeypatch.setattr(_design, "n_threads", lambda: 10**9)
+    monkeypatch.setattr(_design, "GROUP_ROWS", 10)
+    _, X, _ = data(700)
+    gam = LinearGAM(s(0) + s(1))
+    gam._validate_data_dep_params(X)
+    design = gam._design(X)
+    design.gram(np.ones(len(X)))
+    assert seen and max(seen) <= 64

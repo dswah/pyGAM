@@ -41,7 +41,7 @@ def n_threads():
     """ORIGAM_NUM_THREADS, else OMP_NUM_THREADS (set by joblib workers), else 1."""
     for name in ("ORIGAM_NUM_THREADS", "OMP_NUM_THREADS"):
         value = os.environ.get(name, "")
-        if value.isdigit() and int(value) > 0:
+        if value.isascii() and value.isdigit() and int(value) > 0:
             return int(value)
     return 1
 
@@ -228,7 +228,7 @@ class Design:
         """
         groups = max(1, min(groups, self.n // GROUP_ROWS))
         edges = np.linspace(0, self.n, groups + 1).astype(int).tolist()
-        workers = min(n_threads(), groups)
+        workers = min(n_threads(), groups, 64)  # gram's group count grows as M shrinks
         if workers < 2:
             return [fn(a, b) for a, b in zip(edges[:-1], edges[1:])]
         with ThreadPoolExecutor(workers) as pool:
