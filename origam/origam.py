@@ -7,6 +7,7 @@ import numbers
 import warnings
 import zipfile
 from collections import OrderedDict, defaultdict
+from contextlib import contextmanager
 from copy import deepcopy
 
 import numpy as np
@@ -1058,20 +1059,25 @@ class GAM(Core, MetaTermMixin):
                     "fit_fs does not support terms with lam_bounds"
                 )
 
-        self.fit(X, y, weights=weights)
+        with self._refits(X) as design:
+            self._fellner_schall(
+                X, y, weights, design, max_iter, rtol, max_lam, min_lam
+            )
+        return self
+
+    def _fellner_schall(self, X, y, weights, design, max_iter, rtol, max_lam, min_lam):
+        """The outer loop of fit_fs(); the design is shared by every refit."""
+        self.fit(X, y, weights=weights, _modelmat=design)
+        # the information X'WX does not depend on lambda: form it once
+        if weights is None:
+            w = np.ones(design.n)
+        else:
+            w = np.asarray(weights, dtype=float).ravel()
+        N = design.gram(w)[0]
         self.fs_n_iter_ = 0
         for _ in range(max_iter):
             self.fs_n_iter_ += 1
-            modelmat = self._modelmat(X)
-            n = modelmat.shape[0]
-            if weights is None:
-                w = np.ones(n)
-            else:
-                w = np.asarray(weights, dtype=float).ravel()
-            W = sp.sparse.diags(w)
-            N = sp.sparse.csc_array(modelmat.T @ (W @ modelmat))
-            P = sp.sparse.csc_array(self._P())
-            A = np.asarray((N + P).todense())
+            A = N + self._P().toarray()
             phi = self.statistics_["scale"] ** 2
             if not np.isfinite(phi) or phi <= 0:
                 warnings.warn("fit_fs: degenerate scale estimate; stopping")
@@ -1127,16 +1133,15 @@ class GAM(Core, MetaTermMixin):
             for j, new in updates:
                 self.terms[j].lam = new
             try:
-                self.fit(X, y, weights=weights)
+                self.fit(X, y, weights=weights, _modelmat=design)
             except (np.linalg.LinAlgError, NotPositiveDefiniteError):
                 for j, old in old_lams:
                     self.terms[j].lam = old
-                self.fit(X, y, weights=weights)
+                self.fit(X, y, weights=weights, _modelmat=design)
                 warnings.warn("fit_fs: refit failed; restored previous lambdas")
                 break
         else:
             warnings.warn("fit_fs did not converge in max_iter iterations")
-        return self
 
     def _C(self):
         """
@@ -1631,6 +1636,25 @@ class GAM(Core, MetaTermMixin):
     _score_only = None
     _score_only_supported = True
 
+    @contextmanager
+    def _refits(self, X, design=None):
+        """Several fits on one X: compile and evaluate the basis once.
+
+        Pass the yielded design to fit(). Only the last fit pays for the full
+        statistics; the others stop at edof, scale and GCV/UBRE.
+        """
+        if design is None:
+            self._validate_params()
+            X = check_X(X, verbose=self.verbose)
+            self._validate_data_dep_params(X)
+            design = self._design(X)
+        self._score_only = "GCV"
+        try:
+            yield design
+        finally:
+            del self._score_only
+        self._estimate_statistics()
+
     def _final_r(self):
         """R with R'R = X'W^2X at the last iteration, as accurate as a QR.
 
@@ -1694,6 +1718,7 @@ class GAM(Core, MetaTermMixin):
             confound_bases=confound_bases,
             offset=st["offset"],
             gram=st["gram"] if same else None,
+            estimate_scale="scale" not in self.statistics_,
         )
         del self._final_state
 
@@ -2065,6 +2090,7 @@ class GAM(Core, MetaTermMixin):
         confound_bases=None,
         offset=None,
         gram=None,
+        estimate_scale=True,
     ):
         """
         Method to compute all of the model statistics.
@@ -2106,6 +2132,9 @@ class GAM(Core, MetaTermMixin):
             the legacy path
         gram : array of shape (m, m) or None, default None
             X' diag(weights) X when the caller already has it (REML)
+        estimate_scale : bool, default True
+            False when _estimate_score() already did: the robust scale of
+            TGAM is one step of an iteration, a second call would move it
 
         Returns
         -------
@@ -2115,7 +2144,7 @@ class GAM(Core, MetaTermMixin):
         mu = self.link.mu(lp, self.distribution)
         self.statistics_["edof_per_coef"] = edof_per_coef
         self.statistics_["edof"] = self.statistics_["edof_per_coef"].sum()
-        if not self.distribution._known_scale:
+        if estimate_scale and not self.distribution._known_scale:
             self.distribution.scale = (
                 self.distribution.phi(
                     y=y, mu=mu, edof=self.statistics_["edof"], weights=weights
@@ -4621,16 +4650,15 @@ class TGAM(DistributionParamMixin, GAM):
         self : the fitted GAM
         """
         prev = None
-        converged = False
-        for _ in range(10):
-            super(TGAM, self).fit(X, y, weights=weights, _modelmat=_modelmat)
-            sigma = self.distribution.scale
-            if prev is not None and abs(sigma - prev) <= 1e-6 * max(1.0, sigma):
-                converged = True
-                break
-            prev = sigma
-        if not converged:
-            warnings.warn("TGAM scale alternation did not converge")
+        with self._refits(X, _modelmat) as design:
+            for _ in range(10):
+                super(TGAM, self).fit(X, y, weights=weights, _modelmat=design)
+                sigma = self.distribution.scale
+                if prev is not None and abs(sigma - prev) <= 1e-6 * max(1.0, sigma):
+                    break
+                prev = sigma
+            else:
+                warnings.warn("TGAM scale alternation did not converge")
         return self
 
 
@@ -5480,36 +5508,35 @@ class ZeroInflatedPoissonGAM(PoissonGAM):
         fixed = self.pi is not None
         if weights is None:
             weights = np.ones(len(y))
-        # the initial latent fit: a plain (weighted) Poisson GAM
-        super(ZeroInflatedPoissonGAM, self).fit(
-            X, y, weights=weights, _modelmat=_modelmat
-        )
-        if not fixed:
-            # initialize pi from the excess zeros (Lambert 1992):
-            # observed zeros minus the Poisson-expected zeros
-            pi_init = (
-                float(np.sum(np.asarray(y) == 0))
-                - float(np.sum(np.exp(-self.predict_mu(X))))
-            ) / len(y)
-            self.pi = max(0.0, pi_init)
-        prev_ll = None
-        converged = False
-        for _ in range(50):
-            r = self._structural_responsibility(X, y)
+        with self._refits(X, _modelmat) as design:
+            # the initial latent fit: a plain (weighted) Poisson GAM
             super(ZeroInflatedPoissonGAM, self).fit(
-                X, y, weights=weights * (1.0 - r), _modelmat=_modelmat
+                X, y, weights=weights, _modelmat=design
             )
-            self.pi = self.pi if fixed else float(np.mean(r))
-            # stop on the objective: the EM monotonically improves the
-            # ZIP log-likelihood of the data, and the parameter drift
-            # can be slow even when the likelihood has settled
-            ll = self._loglikelihood(y, self.predict_mu(X), weights=None)
-            if prev_ll is not None and (ll - prev_ll) <= 1e-6 * max(1.0, abs(ll)):
-                converged = True
-                break
-            prev_ll = ll
-        if not converged:
-            warnings.warn("ZeroInflatedPoissonGAM EM did not converge")
+            if not fixed:
+                # initialize pi from the excess zeros (Lambert 1992):
+                # observed zeros minus the Poisson-expected zeros
+                pi_init = (
+                    float(np.sum(np.asarray(y) == 0))
+                    - float(np.sum(np.exp(-self.predict_mu(X))))
+                ) / len(y)
+                self.pi = max(0.0, pi_init)
+            prev_ll = None
+            for _ in range(50):
+                r = self._structural_responsibility(X, y)
+                super(ZeroInflatedPoissonGAM, self).fit(
+                    X, y, weights=weights * (1.0 - r), _modelmat=design
+                )
+                self.pi = self.pi if fixed else float(np.mean(r))
+                # stop on the objective: the EM monotonically improves the
+                # ZIP log-likelihood of the data, and the parameter drift
+                # can be slow even when the likelihood has settled
+                ll = self._loglikelihood(y, self.predict_mu(X), weights=None)
+                if prev_ll is not None and (ll - prev_ll) <= 1e-6 * max(1.0, abs(ll)):
+                    break
+                prev_ll = ll
+            else:
+                warnings.warn("ZeroInflatedPoissonGAM EM did not converge")
         # the EM's (1 - r) weights are fitting machinery, not the
         # likelihood of the data: recompute the likelihood-derived
         # statistics with unit weights from the final state; pi counts
@@ -6225,23 +6252,20 @@ class ExpectileGAM(GAM):
         # do binary search
         max_ = 1.0
         min_ = 0.0
-        n_iter = 0
-        while n_iter < max_iter:
-            ratio = self._get_quantile_ratio(X, y)
-
-            if _within_tol(ratio, quantile, tol):
-                break
-
-            if ratio < quantile:
-                min_ = self.expectile
-            else:
-                max_ = self.expectile
-
-            expectile = (max_ + min_) / 2.0
-            self.set_params(expectile=expectile)
-            self.fit(X, y, weights=weights)
-
-            n_iter += 1
+        ratio = self._get_quantile_ratio(X, y)
+        if _within_tol(ratio, quantile, tol):
+            return self
+        with self._refits(X) as design:
+            for _ in range(max_iter):
+                if ratio < quantile:
+                    min_ = self.expectile
+                else:
+                    max_ = self.expectile
+                self.set_params(expectile=(max_ + min_) / 2.0)
+                self.fit(X, y, weights=weights, _modelmat=design)
+                ratio = self._get_quantile_ratio(X, y)
+                if _within_tol(ratio, quantile, tol):
+                    break
 
         # print diagnostics
         if not _within_tol(ratio, quantile, tol) and self.verbose:
