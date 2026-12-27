@@ -27,8 +27,9 @@ jobs:
         with:
           python-version: "3.13"
       # locked resolution: the code the measurement imports is the code the
-      # reviewed lock diff carries, not a fresh PyPI resolution per run
-      - run: uv sync --frozen --group benchmarks
+      # reviewed lock diff carries, not a fresh PyPI resolution per run;
+      # --locked fails closed if pyproject and uv.lock ever disagree
+      - run: uv sync --locked --group benchmarks
       - name: merge main into the bot branch
         run: |
           git config user.name "origam-bench-bot"
