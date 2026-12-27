@@ -1202,6 +1202,8 @@ class SplineTerm(Term):
         # hepatitis tensor fixture); they keep the legacy raw basis.
         if self._sum_to_zero_eligible():
             self._sum_to_zero_Z_ = self._build_sum_to_zero_Z(X, verbose)
+        elif getattr(self, "_sum_to_zero_Z_", None) is not None:
+            del self._sum_to_zero_Z_  # left by an earlier, eligible compile
         return self
 
     def _build_sum_to_zero_Z(self, X, verbose=False):
@@ -2647,26 +2649,19 @@ class TiTerm(TensorTerm):
     def _compute_range_q(self):
         """Per-marginal orthonormal range bases from the penalties.
 
-        Scale-invariant: the null space of (lam + floor) * S is the
-        null space of S, so lam and lam_bounds on the marginals do not
-        change the projection. The matrix is normalized before the
-        eigendecomposition because the claim is only mathematical:
-        within a degenerate eigenvalue cluster the eigenvector basis is
-        arbitrary, and LAPACK returns a different one for lam*S than
-        for S - the cached Q must not depend on which lambda ran first
-        (the shared-gridsearch grid, ADR-010). The invariance is exact
-        only while the penalty stays proportional to one fixed matrix:
-        lam and the bounds floor scale the same base matrices, while a
-        marginal mixing several of them under independently searched lam
-        ratios re-introduces grid dependence.
+        The null space of (lam + floor) * S is the null space of S, so lam is
+        left out of the matrix instead of being scaled away: eigenvectors are
+        defined up to their sign, and LAPACK may change signs when a matrix
+        moves by one rounding. gridsearch, sample and load read coefficients
+        fitted with one lam through a basis computed with another: it has to
+        be the same basis, bit for bit.
         """
         self._range_Q_ = []
         for t in self._terms:
+            t = deepcopy(t)
+            t.lam = [1.0] * len(t.penalties)
             S = np.asarray(t.build_penalties().todense())
             S = (S + S.T) / 2.0
-            scale = np.abs(S).max()
-            if scale > 0:
-                S = S / scale
             evals, evecs = np.linalg.eigh(S)
             if evals.max() <= 0:
                 raise NotImplementedError(

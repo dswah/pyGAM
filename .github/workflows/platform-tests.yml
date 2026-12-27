@@ -1,8 +1,9 @@
 # Platform tests: macOS and Windows on the supported edge versions
 # (3.11 and 3.15, the two sides of the scipy marker split). Runs on
-# demand, when the dependency surface changes, and weekly; the per-push
-# gate in ci.yml covers ubuntu on all supported versions, and release
-# wheels are tested on every platform in pypi.yml.
+# demand, when the library or its dependencies change, and weekly: other
+# compilers and another LAPACK (Accelerate) give other answers. The
+# per-push gate in ci.yml covers ubuntu on all supported versions, and
+# release wheels are tested on every platform in pypi.yml.
 
 name: Platform tests
 
@@ -14,12 +15,18 @@ on:
     paths:
       - "uv.lock"
       - "pyproject.toml"
+      - "setup.py"
+      - "origam/*.py"
+      - "origam/_kernels.c"
 
   push:
     branches: [ "main" ]
     paths:
       - "uv.lock"
       - "pyproject.toml"
+      - "setup.py"
+      - "origam/*.py"
+      - "origam/_kernels.c"
 
   schedule:
     - cron: "0 3 * * 1"
@@ -64,3 +71,5 @@ jobs:
     - name: Test with pytest
       run: |
         pytest --cov=origam
+      env:
+        ORIGAM_REQUIRE_NATIVE: "1"  # a failed build of the kernels is an error

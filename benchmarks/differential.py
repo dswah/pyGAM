@@ -22,19 +22,9 @@ from copy import deepcopy
 import numpy as np
 
 # largest relative difference allowed per output (max abs diff / max abs ref)
-# keys with the fit/search prefix ("search:predict_out") are matched exactly;
-# the rest fall back to the bare-suffix entry
 TOLERANCES = {
     "predict": 1e-7,
     "predict_out": 1e-7,
-    "search:predict": 2e-3,
-    "search:predict_out": 2e-3,
-    "search:ci": 2e-3,  # ADR-010: the shared-start gridsearch settles the
-    # sign of near-null coefficients from the first candidate (the plan
-    # documents the class); the clamped/extrapolated basis amplifies the
-    # sign flips to ~4-5e-4 relative, in range and out. Winner, score,
-    # coefficients' magnitudes, and in-sample fit unaffected (coefs agree
-    # to 6e-11 in magnitude, score to 2.5e-14).
     "edof_per_coef": 1e-7,
     "se": 1e-5,
     "ci": 1e-6,
@@ -45,11 +35,6 @@ TOLERANCES = {
     "p_values": 1e-5,
     "REML": 1e-6,
     "lam": 1e-5,
-}
-
-# outputs where the reference commit is wrong, with the arbitration that says so
-KNOWN_REFERENCE_ERRORS = {
-    "113/p_values": "pinv(N_rr) tilts the confound subspace by 2e-3 (ADR-004)",
 }
 
 
@@ -198,7 +183,7 @@ def difference(x, y):
 def compare(ref, new, noise=None):
     a, b = np.load(ref), np.load(new)
     c = np.load(noise) if noise else {}
-    failures, fixed, worst, unstable, judged = [], [], {}, {}, 0
+    failures, worst, unstable, judged = [], {}, {}, 0
     agreed = 0
     for name in a.files:
         seed, key = name.split("/")
@@ -211,26 +196,19 @@ def compare(ref, new, noise=None):
                 failures.append(f"{name}: {x} != {y}")
             continue
         judged += 1
-        allowed = TOLERANCES.get(key) or TOLERANCES.get(key.split(":")[-1])
+        allowed = TOLERANCES.get(key.split(":")[-1])
         if allowed is None:
             failures.append(f"{name}: no tolerance entry")
             continue
         if name in c and difference(x, c[name]) > allowed / 10:
             unstable.setdefault(key, []).append(seed)
             continue
-        if name in KNOWN_REFERENCE_ERRORS:
-            fixed.append(name)
-            continue
         if x.shape != y.shape:
             failures.append(f"{name}: shape {x.shape} != {y.shape}")
             continue
-        # a NaN in the reference fixes that position only, and only when the
-        # new code is finite there; the jointly finite entries are still
-        # judged - the REML None sentinel makes reference NaNs common, and a
-        # regression hiding behind one would otherwise pass (review round 1)
-        # every position where the reference is non-finite lands in exactly
-        # one bucket: a detectable change (counted per kind, arbitrated) or
-        # agreement on a non-finite value (aggregated once in the summary)
+        # which entries are finite is part of the result: a change is a failure,
+        # and the finite entries are judged all the same. A change that is
+        # wanted goes with a new reference
         changed = {
             "NaN->finite": int((np.isnan(x) & np.isfinite(y)).sum()),
             "NaN->inf": int((np.isnan(x) & np.isinf(y)).sum()),
@@ -243,10 +221,8 @@ def compare(ref, new, noise=None):
         agreed += int((~np.isfinite(x) & ~np.isfinite(y)).sum())
         moved = {k: v for k, v in changed.items() if v}
         if moved:
-            fixed.append(
-                f"{name}: "
-                + ", ".join(f"{v} {k}" for k, v in moved.items())
-                + " (arbitrate)"
+            failures.append(
+                f"{name}: " + ", ".join(f"{v} {k}" for k, v in moved.items())
             )
         regressed = int((np.isfinite(x) & ~np.isfinite(y)).sum())
         if regressed:
@@ -268,10 +244,7 @@ def compare(ref, new, noise=None):
     for key, seeds in unstable.items():
         print(f"{key:26s} {len(seeds)} case(s) skipped: unstable in the reference")
     skipped = sum(len(seeds) for seeds in unstable.values())
-    print(
-        f"{judged} outputs, {skipped} skipped, {agreed} non-finite in both, "
-        f"{len(fixed)} fixed: {fixed}"
-    )
+    print(f"{judged} outputs, {skipped} skipped, {agreed} non-finite in both")
     print(f"{len(failures)} failure(s)")
     print("\n".join(failures[:40]))
     return bool(failures)

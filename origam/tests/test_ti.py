@@ -10,6 +10,8 @@ the rank product; the term survives the save/load archive round-trip
 under its own registry name.
 """
 
+import zlib
+
 import numpy as np
 import pytest
 
@@ -121,9 +123,9 @@ def test_range_q_does_not_depend_on_which_lambda_ran_first():
     mathematical: within a degenerate eigenvalue cluster the basis is
     arbitrary, and LAPACK returns a different one for lam*S than for S -
     on this penalty, lam 3.6838600274321243 vs 1000 flipped the basis by
-    1.37 (the scenario-96 default of the differential oracle). The
-    matrix is therefore normalized before eigh, and the cached Q must
-    be identical across lam."""
+    1.37 (the scenario-96 default of the differential oracle). lam is
+    therefore left out of the matrix given to eigh, and the cached Q
+    must be identical across lam."""
     X, _, _, _, _ = _fixture(400)
     t = ti(0, 1, n_splines=[5, 8])
     t.compile(X)
@@ -141,3 +143,63 @@ def test_range_q_does_not_depend_on_which_lambda_ran_first():
             Q_first = Q_first.toarray()
             assert Q_first.shape == Q_ref.shape
             assert np.abs(Q_first - Q_ref).max() < 1e-10, lam
+
+
+@pytest.fixture
+def lapack(monkeypatch):
+    """A LAPACK that uses the freedom it has.
+
+    An eigenvector is defined up to its sign. macOS Accelerate changes signs
+    when the matrix changes by one rounding (lam * S for another lam), and
+    another library makes other choices: that is `lapack["host"]`. The same
+    matrix on the same host always gives the same signs.
+    """
+    eigh, state = np.linalg.eigh, {"host": 0}
+
+    def signed(a, *args, **kwargs):
+        w, V = eigh(a, *args, **kwargs)
+        rng = np.random.default_rng(
+            [zlib.crc32(np.asarray(a).tobytes()), state["host"]]
+        )
+        return w, V * rng.choice([-1.0, 1.0], size=V.shape[1])
+
+    monkeypatch.setattr(np.linalg, "eigh", signed)
+    return state
+
+
+def _searched():
+    X, y, *_ = _fixture(400)
+    gam = LinearGAM(s(0) + s(1) + ti(0, 1))
+    return gam.gridsearch(X, y, lam=[0.01, 1.0, 100.0], progress=False), X, y
+
+
+def test_gridsearch_predicts_with_the_basis_it_fitted(lapack):
+    """Every candidate was fitted on the design of a probe, compiled at another
+    lam, then predicted with its own basis: as soon as the signs differed, the
+    predictions had nothing to do with the fit."""
+    gam, X, y = _searched()
+    fitted = gam.statistics_["loglikelihood"]
+    assert gam.loglikelihood(X, y) == pytest.approx(fitted, rel=1e-6)
+
+
+def test_the_basis_is_the_same_for_every_lam(lapack):
+    """Bit for bit: scaling lam away is not enough, lam * S / max(lam * S)
+    still moves by one rounding. sample() reads refits that chose another lam
+    through the basis of the original model."""
+    X, *_ = _fixture(200)
+    bases = []
+    for lam in np.geomspace(0.01, 1000.0, 20):
+        t = ti(0, 1, lam=lam)
+        t.compile(X)
+        bases.append(np.stack([Q.toarray() for Q in t._range_Q_]))
+    assert all(np.array_equal(Q, bases[0]) for Q in bases)
+
+
+def test_a_saved_model_predicts_the_same_on_another_host(lapack, tmp_path):
+    gam, X, y = _searched()
+    path = tmp_path / "model.gam"
+    gam.save(path)
+    expected = gam.predict(X)
+    assert np.array_equal(LinearGAM.load(path).predict(X), expected)
+    lapack["host"] = 1
+    assert np.array_equal(LinearGAM.load(path).predict(X), expected)
