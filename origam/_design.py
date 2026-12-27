@@ -268,7 +268,6 @@ class Design:
         rhs = (
             np.zeros(self.n) if rhs is None else np.ascontiguousarray(rhs, dtype=float)
         )
-        N, r = np.zeros((self.M, self.M)), np.zeros(self.M)
 
         def job(a, b):
             N, r = np.zeros((self.M, self.M)), np.zeros(self.M)
