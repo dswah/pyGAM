@@ -1,0 +1,55 @@
+# Benchmark tracking: at every merge to main, measure origam against
+# pygam==0.12.0 on the runner and open a PR with the updated
+# docs/benchmarks.csv and README block. Informational - nothing gates,
+# and PRs opened by GITHUB_TOKEN do not re-trigger workflows.
+
+name: Benchmarks vs pyGAM
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  track:
+    name: measure and open the tracking PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the bot merges origin/main into its rolling branch
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - run: uv pip install --system -e .
+      - run: uv pip install --system "pygam==0.12.0"
+      - name: measure and update the tracking
+        run: |
+          git config user.name "origam-bench-bot"
+          git config user.email "origam-bench-bot@users.noreply.github.com"
+          if git fetch origin bot/benchmarks; then
+            git switch bot/benchmarks
+            git merge --no-edit origin/main
+          else
+            git switch -c bot/benchmarks
+          fi
+          OPENBLAS_NUM_THREADS=1 uv run --no-sync python benchmarks/compare_pygam.py
+          git add docs/benchmarks.csv README.md
+          if git diff --cached --quiet; then
+            echo "no measurement change to publish"
+          else
+            git commit -m "bench: the pyGAM gap at ${GITHUB_SHA::7}"
+            git push -u origin bot/benchmarks
+            gh pr create --head bot/benchmarks \
+              --title "bench: the pyGAM gap at ${GITHUB_SHA::7}" \
+              --body "Automated tracking: docs/benchmarks.csv gained one row per scenario and operation, and the README block shows the last merges. Ratios are measured on the ubuntu runners - comparable between merges, not with the macOS table."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}

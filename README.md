@@ -130,6 +130,24 @@ standard errors and REML scores of confounded models did change, because
 they were wrong (see the changelog). No fit of the table reaches the QR
 fallback of the statistics pass.
 
+### Benchmark tracking (CI)
+
+Every merge to `main` measures the same scenarios against
+`pygam==0.12.0` on the ubuntu runners and appends one row per scenario
+and operation to [docs/benchmarks.csv](docs/benchmarks.csv) (best of 3,
+`OPENBLAS_NUM_THREADS=1`). Runner ratios compare merges with each
+other, not with the macOS/Accelerate table above.
+
+<!-- benchmarks:start -->
+Mean pyGAM/origam ratio per operation, measured on the ubuntu
+runners at every merge to `main` (`docs/benchmarks.csv`, best of
+3, `OPENBLAS_NUM_THREADS=1`): runner ratios compare merges with
+each other, not with the macOS/Accelerate table above.
+
+| merge | fit | gridsearch | predict | confidence_intervals |
+|---|---|---|---|---|
+<!-- benchmarks:end -->
+
 **Why the rework was done at all.** Speed was not the original goal:
 the statistics pass (macOS/Accelerate) blocked-QR accumulation segfaults
 in upstream under repeated fits — the upstream test suite hard-crashed

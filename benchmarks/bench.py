@@ -20,6 +20,9 @@ from origam import LinearGAM, LogisticGAM, PoissonGAM, s
 
 N_SPLINES = 20
 N_FEATURES = 8
+QUICK_N = 600
+LAM_GRID = np.logspace(-3, 3, 7)
+LAM_GRID_QUICK = np.logspace(-1, 1, 2)
 
 SCENARIOS = {
     "linear_8x20_n1e4": {"n": 10_000},
@@ -78,13 +81,13 @@ def _measure(op, repeats, model=LinearGAM, **kwargs):
 
 def run(quick=False, repeats=None, only=None):
     if quick:
-        scenarios = {name: {**cfg, "n": 600} for name, cfg in SCENARIOS.items()}
+        scenarios = {name: {**cfg, "n": QUICK_N} for name, cfg in SCENARIOS.items()}
         repeats = 1
-        lam_grid = np.logspace(-1, 1, 2)
+        lam_grid = LAM_GRID_QUICK
     else:
         scenarios = {name: SCENARIOS[name] for name in only or SCENARIOS}
         repeats = repeats or 3
-        lam_grid = np.logspace(-3, 3, 7)
+        lam_grid = LAM_GRID
 
     results = {}
     for name, cfg in scenarios.items():
