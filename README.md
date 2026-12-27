@@ -87,7 +87,7 @@ origam 1.0.0 is a ground-up rework of pyGAM 0.12.0. What the fork changes:
 
 | | pyGAM 0.12.0 | origam 1.0.0 |
 |---|---|---|
-| Statistics pass (macOS/Accelerate) | blocked-QR accumulation segfaults under repeated fits — the upstream test suite hard-crashed at ~36% | one QR per fit — the crash class removed |
+| Statistics pass (macOS/Accelerate) | blocked-QR accumulation segfaults under repeated fits — the upstream test suite hard-crashed at ~36% | no QR of the full design in an ordinary fit, only as a fallback — the crash class removed |
 | Fit statistics | REML silently wrong outside Gaussian + identity; GCV/UBRE and the pseudo-R² null ignore offsets | REML gated to the valid case; statistics are offset-aware; McFadden is the actual McFadden definition |
 | Tensor interactions | `te()` only | `te()` plus `ti()`, a pure tensor interaction, with by-term rendering and sum-to-zero identifiability |
 | sklearn contract | `clone()` reverts distribution parameters to defaults | `clone` and `GridSearchCV` round-trip the full configuration, distribution parameters included |
@@ -97,9 +97,9 @@ origam 1.0.0 is a ground-up rework of pyGAM 0.12.0. What the fork changes:
 **Performance** (measured 2026-12-25, after the M9 acceleration series —
 the plan's ADR-002..009; macOS, Python 3.13.7, numpy 2.5.5, scipy 1.16.3;
 8 features × 20 splines; best-of-3 wall time, tracemalloc peak; reproduce
-the origam column with `benchmarks/bench.py` (it imports `origam`), and
-the pyGAM column with the same scenarios mirrored onto the `pygam==0.12.0`
-API in a separate venv, `OPENBLAS_NUM_THREADS=1`):
+the origam column with `benchmarks/bench.py`, and the pyGAM column with a
+copy of it that imports from `pygam` instead of `origam`, in a separate
+venv with `pygam==0.12.0`, both with `OPENBLAS_NUM_THREADS=1`):
 
 | Scenario | pyGAM 0.12.0 | origam 1.0.0 | ratio |
 |---|---|---|---|
@@ -125,10 +125,10 @@ gridsearches are now 16–24× faster than pyGAM at n=10⁵ with a ~20×
 smaller memory peak; before the series (2026-12-20 measurement) the
 same fork was 2–2.4× slower than pyGAM. Every step is pinned by
 equivalence tests and a differential oracle against the pre-series
-outputs: the fits return the same numbers, only faster. The remaining
-known cost is the statistics pass on the macOS/Accelerate BLAS (the
-one-QR-per-fit fallback rung); the next steps are the external fit
-loops and the gridsearch sharing (ADR-010..012).
+outputs: the predictions are the same, only faster. Some p-values,
+standard errors and REML scores of confounded models did change, because
+they were wrong (see the changelog). No fit of the table reaches the QR
+fallback of the statistics pass.
 
 **Why the rework was done at all.** Speed was not the original goal:
 the statistics pass (macOS/Accelerate) blocked-QR accumulation segfaults

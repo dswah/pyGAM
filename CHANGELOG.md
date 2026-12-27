@@ -9,6 +9,20 @@ fixtures.
 
 ### Fixed
 
+- **p-values** of a term are now right when two other terms are confounded
+  with each other (`s(0) + l(0) + s(1)`): a pseudo-inverse let rounding
+  decide the rank. 6 of 289 random test models were wrong by more than 0.01,
+  the worst with 1e-16 instead of 0.93.
+- **`ti()` terms** keep one basis for a given dataset, whatever `lam` is.
+  `gridsearch` fitted the coefficients on one basis and predicted with
+  another as soon as LAPACK changed the sign of an eigenvector (seen on
+  macOS Accelerate), and `sample` read its bootstrap refits the same way.
+  `save` now stores the basis, so a model loads the same on another machine.
+- **`gridsearch(constraints=[...])`** no longer drops the constrained
+  candidates without a warning, and a refit after
+  `set_params(constraints=...)` no longer raises `ValueError`.
+- The minimum versions are now **SciPy 1.15** and NumPy 1.23.5. SciPy 1.11
+  was accepted but could not fit any model, and 1.12 to 1.14 failed on some.
 - **Standard errors** are now `0.0` instead of `NaN` when an exactly
   confounded coefficient's variance rounds to a negative value (about one
   fit in two of `s(0) + l(0)` at λ ≥ 10 on the reference host).
@@ -17,8 +31,17 @@ fixtures.
   returned a finite but row-order-dependent number; and it no longer
   depends on the order of the rows.
 
+### Added
+
+- `summary(format="markdown")` and `summary(format="html")` return the
+  summary as a document; `"text"` stays the default.
+
 ### Changed
 
+- `gridsearch` computes the full statistics of the winner only, and
+  `fit_fs`, `TGAM`, `ZeroInflatedPoissonGAM` and `fit_quantile` evaluate the
+  basis once for all their refits. With `n_jobs`, every candidate now starts
+  from the coefficients of the first one.
 - **Breaking**: fit-time callbacks no longer receive the dense model
   matrix in `vars()`: the names `mm`, `N_sparse` and `A` are gone from
   the normal path — the fit evaluates the model matrix as runs through
