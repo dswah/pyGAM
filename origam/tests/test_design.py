@@ -289,6 +289,7 @@ def test_n_threads_ignores_unparseable_values(monkeypatch):
     """isdigit() accepts unicode digits int() rejects (superscripts): an
     env value like "2³" must fall back to 1, not crash the fit."""
     monkeypatch.delenv("ORIGAM_NUM_THREADS", raising=False)
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
     for value, expected in [
         ("2³", 1),
         ("²", 1),
