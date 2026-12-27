@@ -194,6 +194,30 @@ def _collect_sum_to_zero(terms):
     return state
 
 
+def _collect_range_q(terms):
+    """Collect the range bases of the ti terms (None for the other terms).
+
+    They are eigenvectors: another LAPACK may give them other signs, and the
+    saved coefficients would then be read with the wrong basis.
+    """
+    state = []
+    for term in terms:
+        bases = getattr(term, "_range_Q_", None)
+        state.append(None if bases is None else [Q.toarray().tolist() for Q in bases])
+    return state
+
+
+def _restore_range_q(terms, state):
+    """Assign saved range bases back onto (reconstructed) ti terms."""
+    for term, bases in zip(terms, state, strict=True):
+        if bases is None:
+            continue
+        bases = [sp.sparse.csc_array(np.asarray(Q, dtype=float)) for Q in bases]
+        if [Q.shape[0] for Q in bases] != [t.n_coefs for t in term._terms]:
+            raise ValueError("archive is inconsistent: range bases of a ti term")
+        term._range_Q_ = bases
+
+
 def _restore_sum_to_zero(terms, state):
     """Assign saved sum-to-zero transforms back onto (reconstructed)
     terms (#530), validating the shape against the term's raw size.
@@ -4072,6 +4096,7 @@ class GAM(Core, MetaTermMixin):
             "terms": _jsonable(self.terms.info),
             "term_knots": _jsonable(_collect_knots(self.terms)),
             "term_sum_to_zero": _jsonable(_collect_sum_to_zero(self.terms)),
+            "term_range_q": _collect_range_q(self.terms),
             "statistics": statistics,
         }
 
@@ -4124,6 +4149,7 @@ class GAM(Core, MetaTermMixin):
             classes_meta = meta["classes_"]
             term_knots = meta["term_knots"]
             term_stz = meta.get("term_sum_to_zero")
+            term_range_q = meta.get("term_range_q")
             statistics_meta = meta["statistics"]
             params = meta["params"]
         except (KeyError, TypeError) as error:
@@ -4165,6 +4191,8 @@ class GAM(Core, MetaTermMixin):
             _restore_knots(gam.terms, term_knots)
             if term_stz is not None:
                 _restore_sum_to_zero(gam.terms, term_stz)
+            if term_range_q is not None:
+                _restore_range_q(gam.terms, term_range_q)
             gam.distribution = distribution
             gam.link = link
             gam._validate_params()
