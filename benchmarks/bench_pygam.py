@@ -96,7 +96,7 @@ def _measure(op, repeats, kind, **kwargs):
 
 
 def run(quick=False, repeats=None):
-    """bench.run verbatim, over the pygam models."""
+    """bench.run, minus the only filter, over the pygam models."""
     if quick:
         scenarios = {
             name: {**cfg, "n": bench.QUICK_N} for name, cfg in SCENARIOS.items()
