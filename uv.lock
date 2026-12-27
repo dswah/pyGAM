@@ -1962,13 +1962,13 @@ requires-dist = [
     { name = "mkdocs-material", marker = "extra == 'dev'", specifier = ">=9.5.0" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'dev'", specifier = ">=0.27.0" },
     { name = "mock", marker = "extra == 'dev'", specifier = ">=5.0.1,<6" },
-    { name = "numpy", specifier = ">=1.5.0" },
+    { name = "numpy", specifier = ">=1.23.5" },
     { name = "pandas", marker = "extra == 'dev'", specifier = ">=2.0" },
     { name = "progressbar2", specifier = ">=4.2.0,<5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "scikit-learn", marker = "extra == 'dev'", specifier = ">=1.6" },
-    { name = "scipy", marker = "python_full_version < '3.15'", specifier = ">=1.11.1,<1.17" },
+    { name = "scipy", marker = "python_full_version < '3.15'", specifier = ">=1.15,<1.17" },
     { name = "scipy", marker = "python_full_version >= '3.15'", specifier = ">=1.17,<1.19" },
 ]
 provides-extras = ["perf", "dev"]
