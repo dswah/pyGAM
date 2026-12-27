@@ -8,7 +8,8 @@
  *
  * Contracts (enforced by the Python side, see origam/_design.py):
  *   - no allocation here: every output buffer belongs to the caller;
- *   - the GIL is released: callers never share an output buffer between threads;
+ *   - the GIL is released: concurrent callers may share an output buffer
+ *     only with disjoint [a, b) row ranges;
  *   - 0 <= start and start + len <= M, checked once when the design is built;
  *   - masked rows carry w2 = 0 AND wz = 0 (0 * inf would be NaN).
  */
