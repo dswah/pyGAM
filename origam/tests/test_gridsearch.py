@@ -266,3 +266,32 @@ def test_gridsearch_works_on_Series_REGRESSION():
     # Series
     gam = LinearGAM().gridsearch(X[0], y)
     assert gam._is_fitted
+
+
+def test_gridsearch_keeps_the_constrained_candidates(mcycle_X_y):
+    """
+    a constraint changes the columns of a spline (no sum-to-zero reduction), so
+    the candidates cannot share one design: every constrained one was lost,
+    without a warning
+    """
+    X, y = mcycle_X_y
+    scores = LinearGAM().gridsearch(
+        X,
+        y,
+        lam=[0.1, 10.0],
+        constraints=[None, "monotonic_inc"],
+        return_scores=True,
+        progress=False,
+    )
+    assert len(scores) == 4
+
+
+def test_refit_with_a_new_constraint(mcycle_X_y):
+    """
+    the sum-to-zero reduction of the first fit must not survive in the second
+    """
+    X, y = mcycle_X_y
+    gam = LinearGAM().fit(X, y)
+    gam.set_params(constraints="monotonic_inc", force=True).fit(X, y)
+    fresh = LinearGAM(constraints="monotonic_inc").fit(X, y)
+    assert np.array_equal(gam.predict(X), fresh.predict(X))
