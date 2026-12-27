@@ -49,24 +49,31 @@ def test_compare_does_not_bless_outputs_because_the_reference_has_nans(tmp_path)
     assert differential.compare(str(ref), str(new)) is True
 
 
-def test_compare_counts_nan_fills_without_failing_a_matching_output(tmp_path):
-    """NaN -> finite alone is an improvement candidate: counted for
-    arbitration, never a failure."""
+def test_compare_fails_when_the_new_code_fills_a_nan(tmp_path, capsys):
+    """NaN -> finite is a change like another: a wanted one goes with a new
+    reference, an unwanted one must not end in exit code 0."""
     ref, new = tmp_path / "ref.npz", tmp_path / "new.npz"
     _npz(ref, [np.nan, 1.0])
     _npz(new, [5.0, 1.0])
-    assert differential.compare(str(ref), str(new)) is False
+    assert differential.compare(str(ref), str(new)) is True
+    assert "1 NaN->finite" in capsys.readouterr().out
 
 
-def test_compare_counts_cleared_infinities_for_arbitration(tmp_path, capsys):
-    """inf -> finite in the new code is also a change (slogdet overflow makes
-    reference infs common): counted for arbitration, never silent, never a
-    failure by itself."""
+def test_compare_fails_when_an_infinity_is_cleared(tmp_path, capsys):
+    """inf -> finite is what a REML without its singularity check looks like:
+    it was listed as fixed, with exit code 0."""
     ref, new = tmp_path / "ref.npz", tmp_path / "new.npz"
     _npz(ref, [np.inf, 1.0])
     _npz(new, [5.0, 1.0])
-    assert differential.compare(str(ref), str(new)) is False
+    assert differential.compare(str(ref), str(new)) is True
     assert "1 inf->finite" in capsys.readouterr().out
+
+
+def test_compare_accepts_the_same_non_finite_values(tmp_path):
+    ref, new = tmp_path / "ref.npz", tmp_path / "new.npz"
+    _npz(ref, [np.nan, np.inf, 1.0])
+    _npz(new, [np.nan, np.inf, 1.0])
+    assert differential.compare(str(ref), str(new)) is False
 
 
 def test_compare_reports_an_unknown_output_without_raising(tmp_path, capsys):
@@ -80,13 +87,13 @@ def test_compare_reports_an_unknown_output_without_raising(tmp_path, capsys):
     assert "1/mystery" in capsys.readouterr().out
 
 
-def test_compare_counts_inf_to_nan_and_sign_flips(tmp_path, capsys):
+def test_compare_fails_on_inf_to_nan_and_sign_flips(tmp_path, capsys):
     """The remaining non-finite state changes: inf -> NaN and an inf sign
-    flip are detectable changes, counted for arbitration."""
+    flip."""
     ref, new = tmp_path / "ref.npz", tmp_path / "new.npz"
     _npz(ref, [np.inf, -np.inf])
     _npz(new, [np.nan, np.inf])
-    assert differential.compare(str(ref), str(new)) is False
+    assert differential.compare(str(ref), str(new)) is True
     out = capsys.readouterr().out
     assert "1 inf->NaN" in out
     assert "1 inf->inf sign flip" in out
