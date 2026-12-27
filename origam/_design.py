@@ -11,6 +11,7 @@ drop-in NumPy version.
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import scipy as sp
@@ -29,6 +30,20 @@ KERNELS = _kernels if _kernels is not None else _kernels_py
 
 EPS = np.finfo(np.float64).eps
 ROWS = 16_384  # rows evaluated at once
+# a pass over the rows is split into at most GROUPS groups of at least
+# GROUP_ROWS rows, whose M x M accumulators hold in ACCUMULATORS bytes
+GROUPS = 8
+GROUP_ROWS = 10_000
+ACCUMULATORS = 1 << 26
+
+
+def n_threads():
+    """ORIGAM_NUM_THREADS, else OMP_NUM_THREADS (set by joblib workers), else 1."""
+    for name in ("ORIGAM_NUM_THREADS", "OMP_NUM_THREADS"):
+        value = os.environ.get(name, "")
+        if value.isdigit() and int(value) > 0:
+            return int(value)
+    return 1
 
 
 def spline_runs(x, edge_knots, n_splines, order, periodic):
@@ -140,7 +155,7 @@ class Design:
         if store:
             start = np.empty((len(self.lens), self.n), dtype=np.int32)
             val = np.empty(self.n * int(self.lens.sum()))
-            self._fill(start, val, 0, self.n)
+            self._map(lambda a, b: self._fill(start, val, a, b))
             self._start, self._val = start, val
 
     @property
@@ -205,23 +220,45 @@ class Design:
             val = np.concatenate([v.ravel() for v in vals])
             yield (start, val, self.lens, hi - lo, 0, hi - lo), slice(lo, hi)
 
+    def _map(self, fn, groups=GROUPS):
+        """[fn(a, b)] over fixed groups of rows.
+
+        The groups depend on the data only, never on the number of threads:
+        a sum over them is bit-identical with 1 or 8 threads.
+        """
+        groups = max(1, min(groups, self.n // GROUP_ROWS))
+        edges = np.linspace(0, self.n, groups + 1).astype(int).tolist()
+        workers = min(n_threads(), groups)
+        if workers < 2:
+            return [fn(a, b) for a, b in zip(edges[:-1], edges[1:])]
+        with ThreadPoolExecutor(workers) as pool:
+            return list(pool.map(fn, edges[:-1], edges[1:]))
+
     # -- products -----------------------------------------------------------
 
     def dot(self, coef):
         """X @ coef."""
         beta = np.ascontiguousarray(self.T @ np.asarray(coef, dtype=float).ravel())
         out = np.empty(self.n)
-        for args, rows in self._pieces(0, self.n):
-            self.kernels.matvec(*args, beta, out[rows])
+
+        def job(a, b):
+            for args, rows in self._pieces(a, b):
+                self.kernels.matvec(*args, beta, out[rows])
+
+        self._map(job)
         return out
 
     def rmatvec(self, x):
         """X' @ x."""
         x = np.ascontiguousarray(self._check_vector(x, "x"), dtype=float)
-        r = np.zeros(self.M)
-        for args, rows in self._pieces(0, self.n):
-            self.kernels.rmatvec(*args, x[rows], r)
-        return self.T.T @ r
+
+        def job(a, b):
+            r = np.zeros(self.M)
+            for args, rows in self._pieces(a, b):
+                self.kernels.rmatvec(*args, x[rows], r)
+            return r
+
+        return self.T.T @ np.sum(self._map(job), axis=0)
 
     def gram(self, w2, wz=None):
         """X' diag(w2) X and X' wz (None when wz is None)."""
@@ -232,8 +269,17 @@ class Design:
             np.zeros(self.n) if rhs is None else np.ascontiguousarray(rhs, dtype=float)
         )
         N, r = np.zeros((self.M, self.M)), np.zeros(self.M)
-        for args, rows in self._pieces(0, self.n):
-            self.kernels.gram(*args, w2[rows], rhs[rows], N, r)
+
+        def job(a, b):
+            N, r = np.zeros((self.M, self.M)), np.zeros(self.M)
+            for args, rows in self._pieces(a, b):
+                self.kernels.gram(*args, w2[rows], rhs[rows], N, r)
+            return N, r
+
+        (N, r), *others = self._map(job, ACCUMULATORS // (8 * self.M**2))
+        for N_group, r_group in others:
+            N += N_group
+            r += r_group
         N = np.triu(N) + np.triu(N, 1).T
         # magnitude of every column before T cancels part of it
         size = (abs(self.T).T @ np.sqrt(np.diag(N))) ** 2
@@ -343,8 +389,12 @@ class Design:
         """
         C = np.ascontiguousarray(self.T @ (self.T @ cov).T)
         out = np.empty(self.n)
-        for args, rows in self._pieces(0, self.n):
-            self.kernels.quadform(*args, C, self.M, out[rows])
+
+        def job(a, b):
+            for args, rows in self._pieces(a, b):
+                self.kernels.quadform(*args, C, self.M, out[rows])
+
+        self._map(job)
         return out
 
     def dense_blocks(self, sw, right=None, rows=4096):

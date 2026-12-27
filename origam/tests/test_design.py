@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import scipy as sp
 
-from origam import LinearGAM, f, l, s, te, ti
+from origam import LinearGAM, _design, f, l, s, te, ti
 from origam._design import Design, sum_to_zero
 
 MODELS = {
@@ -185,6 +185,52 @@ def test_sum_to_zero_pivot_ignores_rounding():
     assert np.array_equal(
         sum_to_zero(c).toarray() != 0, sum_to_zero(noisy).toarray() != 0
     )
+
+
+def test_results_do_not_depend_on_the_number_of_threads(monkeypatch):
+    rng = np.random.default_rng(0)
+    n = 45_000  # 4 groups of rows
+    X = rng.uniform(0, 1, (n, 2))
+    gam = LinearGAM(s(0) + te(0, 1, n_splines=5))
+    gam._validate_data_dep_params(X)
+    w = rng.uniform(0, 2, n)
+    found = []
+    for threads in ("1", "2", "4"):
+        monkeypatch.setenv("ORIGAM_NUM_THREADS", threads)
+        design = gam._design(X)
+        N, r = design.gram(w, w)
+        found.append((N, r, design.rmatvec(w), design.dot(r), design.quadform(N)))
+    for other in found[1:]:
+        for one, many in zip(found[0], other):
+            assert np.array_equal(one, many)
+
+
+def test_thread_count_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv("ORIGAM_NUM_THREADS", raising=False)
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    assert _design.n_threads() == 1
+    monkeypatch.setenv("OMP_NUM_THREADS", "3")  # joblib workers set this one
+    assert _design.n_threads() == 3
+    monkeypatch.setenv("ORIGAM_NUM_THREADS", "2")
+    assert _design.n_threads() == 2
+
+
+def test_accumulators_stay_small_on_wide_designs(monkeypatch):
+    """One M x M accumulator per group: 8 of them would need 8 x 200 MB for
+    a tensor with M = 5000."""
+    monkeypatch.setattr(_design, "GROUP_ROWS", 10)
+    monkeypatch.setattr(_design, "ACCUMULATORS", 8 * 40**2 * 2)
+    _, X, _ = data()
+    gam = LinearGAM(s(0) + s(1))  # M = 41: at most one accumulator
+    gam._validate_data_dep_params(X)
+    design, groups = gam._design(X), []
+    original = design._map
+    monkeypatch.setattr(
+        design, "_map", lambda fn, n=8: groups.append(len(r := original(fn, n))) or r
+    )
+    design.gram(np.ones(len(X)))
+    design.rmatvec(np.ones(len(X)))
+    assert groups == [1, 8]
 
 
 def test_null_columns_are_exactly_null():
