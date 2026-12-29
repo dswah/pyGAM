@@ -1,6 +1,7 @@
 """pyGAM Utilities"""
 
 import numbers
+import os
 import sys
 import warnings
 from copy import deepcopy
@@ -17,6 +18,58 @@ try:
     SKSPIMPORT = True
 except ImportError:
     SKSPIMPORT = False
+
+
+# backend for the QR decomposition in the PIRLS loop.
+# "numpy" (default) uses numpy's LAPACK path and keeps torch out of the picture.
+# "torch" routes the same call through torch.linalg.qr when torch is installed.
+# torch stays an optional dependency: without it installed, the numpy path runs.
+QR_BACKENDS = ("numpy", "torch")
+QR_BACKEND = os.environ.get("PYGAM_QR_BACKEND", "numpy").strip().lower()
+if QR_BACKEND not in QR_BACKENDS:
+    warnings.warn(
+        "unknown PYGAM_QR_BACKEND value "
+        f"{QR_BACKEND!r}, expected one of {QR_BACKENDS}; using 'numpy'",
+        stacklevel=2,
+    )
+    QR_BACKEND = "numpy"
+
+
+def _torch_qr(matrix):
+    """QR decomposition through torch, or ``None`` if torch is unavailable."""
+    try:
+        import torch
+    except ImportError:
+        return None
+    q, r = torch.linalg.qr(torch.as_tensor(matrix))
+    return q.numpy(), r.numpy()
+
+
+def qr(matrix, backend=None):
+    """QR decomposition of a dense matrix, with an optional torch backend.
+
+    Parameters
+    ----------
+    matrix : array-like of shape (m, n)
+        The matrix to factorise.
+    backend : str or None, optional
+        ``"numpy"`` or ``"torch"``. Defaults to the module-level
+        ``QR_BACKEND``, which is read from the ``PYGAM_QR_BACKEND``
+        environment variable at import time.
+
+    Returns
+    -------
+    Q : np.ndarray
+    R : np.ndarray
+        The reduced QR decomposition, the same shapes ``numpy.linalg.qr``
+        returns.
+    """
+    backend = QR_BACKEND if backend is None else backend.lower()
+    if backend == "torch":
+        result = _torch_qr(matrix)
+        if result is not None:
+            return result
+    return np.linalg.qr(matrix)
 
 
 class NotPositiveDefiniteError(ValueError):

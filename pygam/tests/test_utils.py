@@ -234,3 +234,34 @@ def test_no_SKSPIMPORT(mcycle_X_y):
 
             X, y = mcycle_X_y
             assert LinearGAM().fit(X, y)._is_fitted
+
+
+def test_qr_torch_backend_matches_numpy():
+    """The torch backend returns the same factorisation as numpy."""
+    pytest.importorskip("torch")
+    from pygam.utils import qr
+
+    rng = np.random.default_rng(0)
+    matrix = rng.normal(size=(50, 7))
+
+    q_np, r_np = qr(matrix, backend="numpy")
+    q_th, r_th = qr(matrix, backend="torch")
+
+    # torch and LAPACK may disagree on the sign of a column, so compare the
+    # reconstruction rather than the factors themselves.
+    np.testing.assert_allclose(q_th @ r_th, matrix, atol=1e-10)
+    np.testing.assert_allclose(q_np @ r_np, matrix, atol=1e-10)
+    assert q_th.shape == q_np.shape
+    assert r_th.shape == r_np.shape
+
+
+def test_qr_unknown_backend_falls_back_to_numpy():
+    """An unknown backend name does not raise, it uses numpy."""
+    from pygam.utils import qr
+
+    rng = np.random.default_rng(0)
+    matrix = rng.normal(size=(20, 5))
+    q_np, r_np = qr(matrix, backend="numpy")
+    q_other, r_other = qr(matrix, backend="not-a-backend")
+    np.testing.assert_array_equal(q_np, q_other)
+    np.testing.assert_array_equal(r_np, r_other)
