@@ -81,6 +81,7 @@ from pygam.utils import (
     isiterable,
     load_diagonal,
     make_2d,
+    qr,
     sig_code,
     space_row,
 )
@@ -780,7 +781,7 @@ class GAM(Core, MetaTermMixin):
             self._on_loop_start(vars())
 
             WB = W.dot(modelmat[mask, :])  # common matrix product
-            Q, R = np.linalg.qr(WB.toarray())
+            Q, R = qr(WB.toarray())
 
             if not np.isfinite(Q).all() or not np.isfinite(R).all():
                 raise ValueError("QR decomposition produced NaN or Inf. Check X data.")
