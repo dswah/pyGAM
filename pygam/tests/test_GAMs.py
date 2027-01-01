@@ -127,9 +127,13 @@ def test_inverse_gaussian_deviance_rescaling():
         np.testing.assert_allclose(result * scale, [0.25, 0.0, 4.0 / 45])
 
     dist = InvGaussDist()
-    small = dist.deviance(np.array([1], np.uint8), np.array([2], np.uint8), scaled=False)
+    small = dist.deviance(
+        np.array([1], np.uint8), np.array([2], np.uint8), scaled=False
+    )
     np.testing.assert_allclose(small, [0.25])
 
     y, mu = 2**60, 2**60 + 1
-    close = dist.deviance(np.array([y], np.int64), np.array([mu], np.uint64), scaled=False)
+    close = dist.deviance(
+        np.array([y], np.int64), np.array([mu], np.uint64), scaled=False
+    )
     np.testing.assert_allclose(close, [1 / (y * mu**2)], atol=0)
