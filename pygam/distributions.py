@@ -590,7 +590,19 @@ class InvGaussDist(Distribution):
         -------
         deviances : np.array of length n
         """
-        dev = ((y - mu) ** 2) / (mu**2 * y)
+        y = np.asarray(y)
+        mu = np.asarray(mu)
+        if y.dtype.kind in "iu" and mu.dtype.kind in "iu":
+            # Positive counts share an exact unsigned representation. Form the
+            # magnitude before division, even for adjacent values above 2**53.
+            if y.dtype != mu.dtype:
+                y = y.astype(np.uint64, copy=False)
+                mu = mu.astype(np.uint64, copy=False)
+            difference = np.maximum(y, mu) - np.minimum(y, mu)
+        else:
+            difference = y - mu
+        relative = difference / mu
+        dev = np.square(relative / np.sqrt(y, dtype=relative.dtype))
 
         if scaled:
             dev /= self.scale
