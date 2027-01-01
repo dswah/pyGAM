@@ -41,32 +41,11 @@ An alternative is to use a [third-party build](https://urob.github.io/numpy-mkl)
 pip install numpy scipy --extra-index-url https://urob.github.io/numpy-mkl
 ```
 
-## Contributing - HELP REQUESTED
-Contributions are most welcome!
+## Contributing
 
-You can help pyGAM in many ways including:
+Contributions are welcome. You can help by reporting bugs, improving documentation, adding tests or examples, or implementing new distributions and link functions.
 
-- Working on a [known bug](https://github.com/dswah/pyGAM/labels/bug).
-- Trying it out and reporting bugs or what was difficult.
-- Helping improve the documentation.
-- Writing new [distributions](https://github.com/dswah/pyGAM/blob/main/pygam/distributions.py), and [link functions](https://github.com/dswah/pyGAM/blob/main/pygam/links.py).
-- If you need some ideas, please take a look at the [issues](https://github.com/dswah/pyGAM/issues).
-
-
-To start:
-- **fork the project** and cut a new branch
-- **install** `pygam`, editable with developer **dependencies** (in a new python environment)
-
-```
-pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-Make some changes and write a test...
-- **Test** your contribution (eg from the `.../pyGAM`):
-```py.test -s```
-- When you are happy with your changes, make a **pull request** into the `main` branch of the main project.
-
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and pull request guidelines. To report an issue or request a feature, please use the [issue tracker](https://github.com/dswah/pyGAM/issues).
 
 ## About
 Generalized Additive Models (GAMs) are smooth semi-parametric models of the form:
