@@ -112,3 +112,28 @@ def test_ExpectileGAM_bad_expectiles(mcycle_X_y):
 
 
 # TODO check dicts: DISTRIBUTIONS etc
+
+
+def test_inverse_gaussian_deviance_rescaling():
+    """Rescaling both arguments divides the unit deviance by that scale."""
+    import numpy as np
+
+    from pygam.distributions import InvGaussDist
+
+    for scale in [2.0**-550, 1.0, 2.0**550]:
+        y = scale * np.array([1.0, 2.0, 5.0])
+        mu = scale * np.array([2.0, 2.0, 3.0])
+        result = InvGaussDist().deviance(y, mu, scaled=False)
+        np.testing.assert_allclose(result * scale, [0.25, 0.0, 4.0 / 45])
+
+    dist = InvGaussDist()
+    small = dist.deviance(
+        np.array([1], np.uint8), np.array([2], np.uint8), scaled=False
+    )
+    np.testing.assert_allclose(small, [0.25])
+
+    y, mu = 2**60, 2**60 + 1
+    close = dist.deviance(
+        np.array([y], np.int64), np.array([mu], np.uint64), scaled=False
+    )
+    np.testing.assert_allclose(close, [1 / (y * mu**2)], atol=0)
